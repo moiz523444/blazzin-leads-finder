@@ -8,10 +8,11 @@ from fastapi.templating import Jinja2Templates
 from typing import Optional
 
 import config
-from models import ScanRequest, StatusUpdate, TrademarkScanRequest
+from models import ScanRequest, StatusUpdate, TrademarkScanRequest, EmergencyScanRequest
 import database as db
 import scan_jobs
 import trademark_jobs
+import emergency_jobs
 from harvester.regions import list_regions, COUNTRY_NAMES
 
 app = FastAPI(title="Omni-Lead AI Engine", description="Autonomous High-Intent Lead Intelligence Platform for Software Agencies")
@@ -116,12 +117,37 @@ async def stop_trademark_scan():
         job.log("Stop requested - finishing the record being read...", "warn")
     return {"success": True}
 
+@app.post("/api/emergency/start")
+async def start_emergency_scan(req: EmergencyScanRequest):
+    """Background re-check of saved business websites: keeps the ones broken right now (re-checked before reporting)."""
+    running = emergency_jobs.current_job()
+    if running and running.state == "running":
+        return {"success": False, "message": "A website emergency scan is already running.", **running.status()}
+    job = emergency_jobs.start_job(req.limit, req.country)
+    return {"success": True, **job.status()}
+
+@app.get("/api/emergency/status")
+async def emergency_status(since: int = 0):
+    job = emergency_jobs.current_job()
+    return job.status(since) if job else {"state": "idle", "totals": db.emergency_counts()}
+
+@app.post("/api/emergency/stop")
+async def stop_emergency_scan():
+    job = emergency_jobs.current_job()
+    if job and job.state == "running":
+        job.stop_requested = True
+        job.log("Stop requested - finishing the websites being checked right now...", "warn")
+    return {"success": True}
+
 @app.get("/api/export")
 async def export_csv(scope: str = "last"):
     """scope=last (default): only the new leads from the most recent scan. scope=all: every saved lead.
-    scope=trademark / trademark_all: trademark leads (last trademark scan / all) in the short USPTO layout."""
+    scope=trademark / trademark_all: trademark leads (last trademark scan / all) in the short USPTO layout.
+    scope=emergency: every lead whose website is broken right now (Website Emergency scan)."""
     if scope == "all":
         csv_data, filename = db.export_leads_csv(), "all_leads.csv"
+    elif scope == "emergency":
+        csv_data, filename = db.export_emergency_csv(), "website_emergency_leads.csv"
     elif scope == "trademark_all":
         csv_data, filename = db.export_trademark_csv(), "trademark_leads_all.csv"
     elif scope == "trademark":

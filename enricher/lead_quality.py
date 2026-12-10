@@ -157,12 +157,50 @@ def _search_ddg_primp_sync(query: str, max_results: int = 15) -> List[Dict[str, 
     return results
 
 
+_tinyfish_off_until = 0.0  # after a 401/402 (bad key / daily allowance used up) skip TinyFish for a while
+
+
+async def tinyfish_search(query: str) -> Optional[List[Dict[str, str]]]:
+    """
+    TinyFish web search (https://docs.tinyfish.ai). Returns None when it can't be used (no key, allowance used up,
+    error) so the caller can fall back. 'site:example.com' in the query becomes the include_domains filter.
+    """
+    global _tinyfish_off_until
+    import time
+    import config
+    if not config.TINYFISH_API_KEY or time.time() < _tinyfish_off_until:
+        return None
+    sites = re.findall(r"\bsite:(\S+)", query)
+    params = {"query": re.sub(r"\bsite:\S+", "", query).strip() or query}
+    if sites:
+        params["include_domains"] = ",".join(sites)
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            res = await client.get("https://api.search.tinyfish.ai/", params=params,
+                                   headers={"X-API-Key": config.TINYFISH_API_KEY})
+    except httpx.HTTPError:
+        return None
+    if res.status_code in (401, 402, 403):
+        reason = "key rejected" if res.status_code != 402 else "daily free allowance / credits used up"
+        print(f"[search] TinyFish {reason} (HTTP {res.status_code}) - falling back to DuckDuckGo for 1 hour")
+        _tinyfish_off_until = time.time() + 3600
+        return None
+    if res.status_code != 200:
+        return None
+    return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("snippet", "")}
+            for r in res.json().get("results", []) if r.get("url")]
+
+
 async def ddg_search(query: str, max_retries: int = 1) -> List[Dict[str, str]]:
     """
-    Performs 100% real live organic discovery using primp browser impersonation.
-    Retrieves dynamically verified organic URLs, titles, and snippets with 0 DNS errors.
-    Zero synthetic or dummy data.
+    Live web search: TinyFish when TINYFISH_API_KEY is set (DuckDuckGo now answers automated searches with a
+    bot-check page), otherwise / as fallback DuckDuckGo lite via primp browser impersonation.
+    Real organic URLs, titles and snippets only - no synthetic data.
     """
+    async with _search_sem:
+        found = await tinyfish_search(query)
+    if found is not None:
+        return found
     async with _search_sem:
         loop = asyncio.get_running_loop()
         out = await loop.run_in_executor(None, _search_ddg_primp_sync, query)

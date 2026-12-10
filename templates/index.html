@@ -305,6 +305,41 @@
                     </div>
                 </div>
 
+                <!-- Website Emergency: re-checks saved business websites, separate scan, separate CSV -->
+                <div id="emergencyBox" class="control-form" style="margin-top:18px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08);">
+                    <label class="section-label">🚨 Website Emergency Leads</label>
+                    <small class="text-muted" style="display:block; margin:-4px 0 10px;">
+                        Saved businesses whose website is broken RIGHT NOW (expired SSL, hacked, error, suspended, gone) - every problem re-checked before it is reported.
+                    </small>
+                    <div class="form-group">
+                        <select id="emCountryInput" class="form-select">
+                            <option value="ALL" selected>🌐 All countries</option>
+                            <option value="US">🇺🇸 United States</option>
+                            <option value="UK">🇬🇧 United Kingdom</option>
+                            <option value="UAE">🇦🇪 UAE</option>
+                            <option value="CA">🇨🇦 Canada</option>
+                            <option value="QA">🇶🇦 Qatar</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <div class="slider-header">
+                            <label class="section-label">Websites to check</label>
+                            <span id="emVolumeValue" class="badge-value">300 Sites</span>
+                        </div>
+                        <input type="range" id="emVolumeSlider" min="50" max="3000" step="50" value="300" class="range-slider">
+                        <div class="slider-ticks"><span>50</span><span>1000</span><span>2000</span><span>3000</span></div>
+                    </div>
+                    <button type="button" id="emStartBtn" class="btn btn-secondary btn-block">
+                        <i data-lucide="siren"></i>
+                        <span>Find Broken Websites</span>
+                    </button>
+                    <div id="emStatus" class="text-muted" style="font-size:12px; margin-top:6px; font-family:monospace; white-space:pre-line;"></div>
+                    <button type="button" id="emExportBtn" class="btn btn-secondary btn-block" style="margin-top:8px;" title="HOT (site online but broken) first, then VERIFY (site gone)">
+                        <i data-lucide="download"></i>
+                        <span>Emergency Leads CSV</span>
+                    </button>
+                </div>
+
                 <!-- Live Status Terminal -->
                 <div id="liveTerminal" class="terminal-box">
                     <div class="terminal-header">
@@ -440,7 +475,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=4.6"></script>
+    <script src="/static/js/app.js?v=4.8"></script>
 </body>
 
 </html>

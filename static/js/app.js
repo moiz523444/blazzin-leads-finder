@@ -745,6 +745,128 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     })();
 
+    // ---- Website Emergency: its own background job, logs go to the same console ----
+    const emStartBtn = document.getElementById("emStartBtn");
+    const emVolumeSlider = document.getElementById("emVolumeSlider");
+    const emVolumeValue = document.getElementById("emVolumeValue");
+    const emStatus = document.getElementById("emStatus");
+    const emExportBtn = document.getElementById("emExportBtn");
+    let emRunning = false;
+    let emPollTimer = null;
+    let emLogSeq = 0;
+
+    if (emExportBtn) emExportBtn.addEventListener("click", () => { window.location.href = "/api/export?scope=emergency"; });
+    if (emVolumeSlider) emVolumeSlider.addEventListener("input", (e) => {
+        emVolumeValue.textContent = `${e.target.value} Sites`;
+    });
+
+    function setEmUi(running) {
+        emRunning = running;
+        emStartBtn.disabled = false;
+        emStartBtn.innerHTML = running
+            ? `<i data-lucide="square"></i> <span>Stop Website Check (results are kept)</span>`
+            : `<i data-lucide="siren"></i> <span>Find Broken Websites</span>`;
+        lucide.createIcons();
+    }
+
+    function emTotalsText(t) {
+        return t ? `Saved so far: 🔥 ${t.hot} HOT · ⚠️ ${t.verify} VERIFY (${t.checked} sites checked)` : "";
+    }
+
+    async function pollEmergency() {
+        try {
+            const r = await fetch(`/api/emergency/status?since=${emLogSeq}`);
+            if (!r.ok) {
+                clearInterval(emPollTimer);
+                emPollTimer = null;
+                setEmUi(false);
+                emStatus.textContent = "Server is running old code - restart it (Ctrl+C, then python -m uvicorn app:app --port 8000).";
+                return;
+            }
+            const s = await r.json();
+            if (s.state === "idle") {
+                clearInterval(emPollTimer);
+                emPollTimer = null;
+                setEmUi(false);
+                emStatus.textContent = emTotalsText(s.totals);
+                return;
+            }
+            (s.log || []).forEach(entry => {
+                addLog(entry.text, entry.kind);
+                emLogSeq = Math.max(emLogSeq, entry.seq);
+            });
+            emStatus.textContent = (s.state === "running"
+                ? `${s.checked}/${s.total} checked · 🔥 ${s.hot} HOT · ⚠️ ${s.verify} VERIFY · ~${fmtDuration(s.eta_seconds)} left`
+                : `${s.checked}/${s.total} checked · 🔥 ${s.hot} HOT · ⚠️ ${s.verify} VERIFY · finished in ${fmtDuration(s.elapsed)}`)
+                + `\n${emTotalsText(s.totals)}`;
+            if (s.state !== "running") {
+                clearInterval(emPollTimer);
+                emPollTimer = null;
+                setEmUi(false);
+            }
+        } catch (err) {
+            console.error("Emergency status error:", err);
+        }
+    }
+
+    function startEmPolling() {
+        if (!emPollTimer) emPollTimer = setInterval(pollEmergency, 2000);
+        pollEmergency();
+    }
+
+    if (emStartBtn) emStartBtn.addEventListener("click", async () => {
+        emStartBtn.disabled = true;
+        if (emRunning) {
+            await fetch("/api/emergency/stop", { method: "POST" });
+            return;
+        }
+        try {
+            const res = await fetch("/api/emergency/start", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    limit: parseInt(emVolumeSlider.value),
+                    country: document.getElementById("emCountryInput").value
+                })
+            });
+            if (!res.ok) {
+                addLog(res.status === 404
+                    ? "Website emergency scan is not available yet - restart the server (Ctrl+C, then python -m uvicorn app:app --port 8000)."
+                    : `Could not start the website emergency scan (HTTP ${res.status}).`, "warn");
+                setEmUi(false);
+                return;
+            }
+            const data = await res.json();
+            if (!data.success) addLog(data.message || "Could not start the website emergency scan.", "warn");
+            emLogSeq = 0;
+            setEmUi(true);
+            startEmPolling();
+        } catch (err) {
+            addLog(`Notice: ${err.message}`, "warn");
+            setEmUi(false);
+        }
+    });
+
+    // Show saved totals, and re-attach if a website check is already running
+    if (emStartBtn) (async () => {
+        try {
+            const r = await fetch("/api/emergency/status");
+            if (!r.ok) {
+                emStatus.textContent = "Server is running old code - restart it (Ctrl+C, then python -m uvicorn app:app --port 8000).";
+                return;
+            }
+            const s = await r.json();
+            if (s.state === "running") {
+                setEmUi(true);
+                startEmPolling();
+            } else {
+                emStatus.textContent = emTotalsText(s.totals);
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    })();
+
     // Initial Fetch
     refreshExportLabel();
     loadRegions();

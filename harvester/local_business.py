@@ -293,6 +293,31 @@ async def _site_mentions(url: str, phone_digits: str, town: str) -> bool:
     return False
 
 
+async def _find_site_by_search(name: str, town: str, phone_digits: str) -> str:
+    """
+    Web-searches '"Business Name" Town' (TinyFish - needs TINYFISH_API_KEY) and returns the first non-directory,
+    non-social result whose pages show THIS business's phone number. The town alone is not enough here: a search
+    also returns other businesses from the same town.
+    """
+    from enricher.lead_quality import tinyfish_search, is_directory_result, domain_of
+    if not phone_digits:
+        return ""
+    results = await tinyfish_search(f'"{name}" {town}'.strip())
+    tried = set()
+    for r in results or []:
+        host = domain_of(r["url"])
+        if (not host or host in tried or is_directory_result(host, r.get("title", ""))
+                or any(host == h or host.endswith("." + h) for h in SOCIAL_HOSTS)):
+            continue
+        tried.add(host)
+        root = f"https://{urllib.parse.urlparse(r['url']).netloc}/"
+        if await _site_mentions(root, phone_digits, ""):
+            return root
+        if len(tried) >= 4:
+            break
+    return ""
+
+
 CATEGORY_WORDS = {
     "Law firm": ["law", "legal", "lawyers"], "Dental clinic": ["dental", "dentistry", "smiles"],
     "Auto repair / dealer": ["auto", "automotive", "autobody"], "Construction / trades": ["construction", "contracting", "ltd"],
@@ -373,6 +398,11 @@ async def _build_lead(biz: Dict[str, Any], country: str, region: str, city: str,
             # Many businesses use a short/variant domain (modeltown.ca for "Model Town Auto Service") -
             # accept one only when the page carries this business's phone or town
             found = await _find_variant_domain(biz["name"], biz.get("city") or city, category, tlds, digits)
+            if found:
+                website, verified_by_lookup = found, True
+        if not found:
+            # Domain not guessable from the name - search the web for it before ever claiming "no website"
+            found = await _find_site_by_search(biz["name"], biz.get("city") or city, digits)
             if found:
                 website, verified_by_lookup = found, True
         if found and not website:

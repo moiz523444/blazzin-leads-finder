@@ -52,6 +52,9 @@ def init_db():
         cursor.execute("CREATE TABLE IF NOT EXISTS scans (scan_id TEXT PRIMARY KEY, lead_count INTEGER, created_at TEXT)")
         # USPTO serial numbers already looked at by trademark scans, so no case is fetched twice
         cursor.execute("CREATE TABLE IF NOT EXISTS tm_checked (serial INTEGER PRIMARY KEY, outcome TEXT, checked_at TEXT)")
+        # Website Emergency scan results, one row per lead (the latest check)
+        cursor.execute("""CREATE TABLE IF NOT EXISTS site_health (lead_id INTEGER PRIMARY KEY, status TEXT, severity TEXT,
+                          tier TEXT, issues TEXT, checked_url TEXT, scan_id TEXT, checked_at TEXT)""")
         existing = {row["name"] for row in cursor.execute("PRAGMA table_info(leads)")}
         for col, ddl in _NEW_COLUMNS.items():
             if col not in existing:
@@ -171,6 +174,38 @@ def get_latest_trademark_scan_id() -> str:
     with _lock:
         row = _conn.execute("SELECT MAX(scan_id) FROM leads WHERE source = 'trademark'").fetchone()
         return row[0] or ""
+
+
+def emergency_candidates(country: str = "ALL", recheck_days: int = 7) -> List[Dict[str, Any]]:
+    """Saved business leads (map scans - not trademark filers, whose 'website' is only their e-mail domain) with a
+    website and a phone, whose website was not checked in the last `recheck_days` days."""
+    query = ("SELECT l.id, l.business_name, l.website, l.country FROM leads l LEFT JOIN site_health h ON h.lead_id = l.id "
+             "WHERE l.website != '' AND l.phone != '' AND l.status != 'closed' AND l.source != 'trademark' "
+             "AND (h.checked_at IS NULL OR h.checked_at < datetime('now', ?))")
+    params: list = [f"-{recheck_days} days"]
+    if country and country.upper() != "ALL":
+        query += " AND l.country = ?"
+        params.append(country.upper())
+    with _lock:
+        return [dict(r) for r in _conn.execute(query + " ORDER BY l.id DESC", params)]
+
+
+def save_site_health(lead_id: int, result: Dict[str, Any], scan_id: str):
+    with _lock:
+        _conn.execute("INSERT OR REPLACE INTO site_health (lead_id, status, severity, tier, issues, checked_url, scan_id, checked_at) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+                      (lead_id, result["status"], result.get("severity", ""), result.get("tier", ""),
+                       json.dumps(result.get("issues", [])), result.get("url", ""), scan_id))
+        _conn.commit()
+
+
+def emergency_counts() -> Dict[str, int]:
+    with _lock:
+        rows = _conn.execute("SELECT tier, COUNT(*) FROM site_health WHERE status = 'emergency' GROUP BY tier").fetchall()
+        checked = _conn.execute("SELECT COUNT(*) FROM site_health").fetchone()[0]
+    out = {"hot": 0, "verify": 0, "checked": checked}
+    out.update({r[0]: r[1] for r in rows if r[0]})
+    return out
 
 
 def set_organized_in(serial: str, place: str):
@@ -401,6 +436,43 @@ def export_trademark_csv(scan_id: Optional[str] = None) -> str:
             l.get("organized_in") or "",
             l.get("business_name"),
             l.get("email"),
+        ])
+    return output.getvalue()
+
+
+def export_emergency_csv(scan_id: Optional[str] = None) -> str:
+    """Leads whose website is broken right now: HOT (site online but broken) first, then VERIFY (site gone)."""
+    from harvester.site_health import opening_line
+    query = ("SELECT l.*, h.severity, h.tier, h.issues, h.checked_url, h.checked_at FROM site_health h "
+             "JOIN leads l ON l.id = h.lead_id WHERE h.status = 'emergency'")
+    params = []
+    if scan_id:
+        query += " AND h.scan_id = ?"
+        params.append(scan_id)
+    query += (" ORDER BY CASE h.tier WHEN 'hot' THEN 0 ELSE 1 END, CASE h.severity WHEN 'critical' THEN 0 ELSE 1 END, "
+              "l.country, l.business_name")
+    with _lock:
+        rows = [dict(r) for r in _conn.execute(query, params)]
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Priority", "Business name", "Category", "Phone (listed business number)", "Email", "Website",
+                     "Problem", "Evidence (what we saw - re-checked)", "Location", "Country",
+                     "Call window (YOUR time)", "What to say", "Checked at (UTC)", "Lead status"])
+    for r in rows:
+        issues = json.loads(r["issues"] or "[]")
+        try:
+            hours = json.loads(r["hours"]) if r.get("hours") else None
+        except Exception:
+            hours = None
+        writer.writerow([
+            "HOT - site online but broken" if r["tier"] == "hot" else "VERIFY - site gone, confirm business is open first",
+            r["business_name"], r.get("category") or "", r.get("phone") or "", r.get("email") or "", r.get("website") or "",
+            " | ".join(i["title"] for i in issues),
+            " | ".join(i["evidence"] for i in issues),
+            r.get("location") or "", r.get("country") or "",
+            hours_in_my_time(hours, r.get("timezone") or "", r.get("country") or ""),
+            opening_line(r["business_name"], r.get("website") or "", issues[0]) if issues else "",
+            r["checked_at"], r.get("status") or "",
         ])
     return output.getvalue()
 

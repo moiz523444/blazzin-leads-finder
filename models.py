@@ -46,5 +46,9 @@ class TrademarkScanRequest(BaseModel):
     countries: List[str] = ["US"]  # empty list = any country
     max_age_days: int = Field(default=30, ge=0, le=365)  # 0 = filed today (USPTO date, US Eastern)
 
+class EmergencyScanRequest(BaseModel):
+    limit: int = Field(default=300, ge=1, le=5000)  # how many saved websites to check
+    country: str = "ALL"
+
 class StatusUpdate(BaseModel):
     status: Literal["new", "contacted", "replied", "closed"]

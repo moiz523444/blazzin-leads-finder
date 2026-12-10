@@ -41,6 +41,7 @@ Open http://127.0.0.1:8000
 | `TOMTOM_API_KEY` | https://developer.tomtom.com - sign up, Dashboard -> Keys | 2,500 Search requests/month, no card |
 | `PAGESPEED_API_KEY` | Google Cloud console -> enable "PageSpeed Insights API" -> Credentials -> API key | 25,000/day |
 | `USPTO_API_KEY` | https://account.uspto.gov/api-manager/ | 60 trademark lookups/minute (30/minute without a key) |
+| `TINYFISH_API_KEY` | https://tinyfish.ai | Web search for the search-based sources and for finding a map business's real website before calling it "no website" (DuckDuckGo now blocks automated searches). Daily free allowance; falls back to DuckDuckGo when used up |
 
 A scan uses about 2 TomTom requests per city searched (roughly 10-20 per scan).
 
@@ -64,6 +65,21 @@ the dashboard filter, CSV export and call-time features work as for map leads. T
 - Serial numbers already read are stored in the `tm_checked` table and never fetched twice.
 - Outreach: the records are public, but say you are not affiliated with the USPTO, honour opt-out requests
   (CAN-SPAM) and don't auto-dial or text mobile numbers without consent (TCPA).
+
+## Website Emergency leads
+
+The **🚨 Find Broken Websites** button ([emergency_jobs.py](emergency_jobs.py), [harvester/site_health.py](harvester/site_health.py))
+re-checks the websites of saved map-scan businesses (not trademark filers) and keeps the ones broken **right now**:
+expired / wrong / self-signed SSL certificate, no working HTTPS, server error, homepage 404, database or PHP error,
+hosting suspended, placeholder page, hacked (spam injected), Google `business.site` page switched off, or the domain gone.
+Results go to the `site_health` table; **Emergency Leads CSV** has the evidence, the call window and an opening line.
+
+- **HOT** = site still online but broken (the business pays for hosting, so it is alive). **VERIFY** = domain gone,
+  site down or taken over - also happens when a business closed, so confirm it is open before pitching.
+- Every problem is seen twice, 15 s apart; server errors and outages a third time 2 min later. Server errors and 404s
+  must also show for a client with a real browser fingerprint (Cloudflare answers some checkers with 520s).
+- Bot-challenge pages, firewall 4xx answers, parked domains and .gov/.edu sites are never reported.
+- A website checked in the last 7 days is not checked again.
 
 ## Best time to call
 
